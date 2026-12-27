@@ -73,10 +73,13 @@ impl ApiError {
 
     /// Construct an [`ApiError::Http`] from a status code and body text.
     pub fn http(status: StatusCode, text: impl Into<String>) -> Self {
-        Self::Http {
-            status,
-            text: text.into(),
-        }
+        let text = text.into();
+        let text = match status {
+            StatusCode::UNAUTHORIZED => format!("Authentication failed — check your API key. {text}"),
+            StatusCode::FORBIDDEN => format!("Permission denied — check your quota or key permissions. {text}"),
+            _ => text,
+        };
+        Self::Http { status, text }
     }
 }
 
@@ -89,5 +92,30 @@ impl From<&str> for ApiError {
 impl From<String> for ApiError {
     fn from(s: String) -> Self {
         ApiError::Other(s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ApiError, StatusCode};
+
+    #[test]
+    fn authentication_errors_explain_the_status() {
+        for (status, hint) in [
+            (StatusCode::UNAUTHORIZED, "Authentication failed"),
+            (StatusCode::FORBIDDEN, "Permission denied"),
+        ] {
+            let error = ApiError::http(status, "provider response");
+            let message = error.to_string();
+            assert!(message.contains(hint));
+            assert!(message.contains("provider response"));
+            assert!(!error.is_retriable());
+        }
+    }
+
+    #[test]
+    fn other_http_errors_keep_the_provider_message() {
+        let error = ApiError::http(StatusCode::BAD_REQUEST, "bad input");
+        assert!(error.to_string().ends_with(": bad input"));
     }
 }
